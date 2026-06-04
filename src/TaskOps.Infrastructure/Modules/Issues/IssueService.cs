@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using TaskOps.Application.Modules.Issues;
 using TaskOps.Application.Modules.Organizations.Access;
 using TaskOps.Application.SharedKernel.Api;
+using TaskOps.Application.SharedKernel.Events;
 using TaskOps.Domain.Modules.Issues;
 using TaskOps.Infrastructure.Persistence;
 
@@ -12,8 +13,12 @@ internal sealed class IssueService(
     TaskOpsDbContext dbContext,
     IOrganizationContext organizationContext,
     IssueCommentService issueComments,
-    IssueActivityWriter activityWriter) : IIssueService
+    IssueActivityWriter activityWriter,
+    IApplicationEventPublisher eventPublisher,
+    TimeProvider timeProvider) : IIssueService
 {
+    private static readonly object Empty = new();
+
     public async Task<ServiceResult<PagedResponse<IssueListItemResponse>, IssueFailure>> ListIssuesAsync(
         Guid organizationId,
         IssueListQuery query,
@@ -42,9 +47,14 @@ internal sealed class IssueService(
                 return Failure<IssueResponse>(IssueFailure.ProjectNotFound);
             }
 
-            if (request.AssigneeId is { } assigneeId && !await IsOrganizationMemberAsync(organizationId, assigneeId, cancellationToken))
+            MemberNotificationSnapshot? assignee = null;
+            if (request.AssigneeId is { } assigneeId)
             {
-                return Failure<IssueResponse>(IssueFailure.AssigneeNotOrganizationMember);
+                assignee = await GetMemberSnapshotAsync(organizationId, assigneeId, cancellationToken);
+                if (assignee is null)
+                {
+                    return Failure<IssueResponse>(IssueFailure.AssigneeNotOrganizationMember);
+                }
             }
 
             var nextNumber = await IssueNumbering.GetNextNumberAsync(
@@ -52,6 +62,7 @@ internal sealed class IssueService(
                 organizationId,
                 projectId.Value,
                 cancellationToken);
+            var projectKey = await GetProjectKeyAsync(organizationId, projectId.Value, cancellationToken);
             var issue = new Issue
             {
                 Id = Guid.NewGuid(),
@@ -72,6 +83,23 @@ internal sealed class IssueService(
                 organizationId,
                 issueId,
                 IssueActivityType.IssueCreated);
+
+            if (assignee is not null)
+            {
+                var actor = await GetActorSnapshotAsync(organizationId, cancellationToken);
+                await eventPublisher.PublishAsync(
+                    new IssueAssignedEvent(
+                        organizationId,
+                        projectId.Value,
+                        issueId,
+                        issueId,
+                        FormatIssueKey(projectKey, nextNumber),
+                        issue.Title,
+                        actor.UserId,
+                        actor.DisplayName,
+                        assignee.UserId),
+                    cancellationToken);
+            }
 
             try
             {
@@ -142,30 +170,52 @@ internal sealed class IssueService(
             return Failure<IssueResponse>(IssueFailure.NotFound);
         }
 
-        if (request.AssigneeId is { } assigneeId && !await IsOrganizationMemberAsync(organizationId, assigneeId, cancellationToken))
+        MemberNotificationSnapshot? newAssignee = null;
+        if (request.AssigneeId is { } assigneeId)
         {
-            return Failure<IssueResponse>(IssueFailure.AssigneeNotOrganizationMember);
+            newAssignee = await GetMemberSnapshotAsync(organizationId, assigneeId, cancellationToken);
+            if (newAssignee is null)
+            {
+                return Failure<IssueResponse>(IssueFailure.AssigneeNotOrganizationMember);
+            }
         }
 
         var changed = issue.AssigneeId != request.AssigneeId;
         var oldAssignee = changed
-            ? await GetMemberDisplayValueAsync(organizationId, issue.AssigneeId, cancellationToken)
+            ? await GetMemberSnapshotAsync(organizationId, issue.AssigneeId, cancellationToken)
             : null;
-        var newAssignee = changed
-            ? await GetMemberDisplayValueAsync(organizationId, request.AssigneeId, cancellationToken)
+        var issueSnapshot = changed
+            ? await GetIssueNotificationSnapshotAsync(organizationId, issueId, cancellationToken)
             : null;
 
         issue.AssigneeId = request.AssigneeId;
 
         if (changed)
         {
-            activityWriter.Add(
+            var activity = activityWriter.Add(
                 organizationId,
                 issueId,
                 IssueActivityType.AssigneeChanged,
                 "assignee",
-                oldAssignee,
-                newAssignee);
+                oldAssignee?.DisplayName,
+                newAssignee?.DisplayName);
+
+            if (newAssignee is not null && issueSnapshot is not null)
+            {
+                var actor = await GetActorSnapshotAsync(organizationId, cancellationToken);
+                await eventPublisher.PublishAsync(
+                    new IssueAssignedEvent(
+                        organizationId,
+                        issueSnapshot.ProjectId,
+                        issueId,
+                        activity.Id,
+                        issueSnapshot.IssueKey,
+                        issueSnapshot.IssueTitle,
+                        actor.UserId,
+                        actor.DisplayName,
+                        newAssignee.UserId),
+                    cancellationToken);
+            }
         }
 
         await dbContext.SaveChangesAsync(cancellationToken);
@@ -196,17 +246,39 @@ internal sealed class IssueService(
         }
 
         var oldStatus = issue.Status;
+        var issueSnapshot = oldStatus != status
+            ? await GetIssueNotificationSnapshotAsync(organizationId, issueId, cancellationToken)
+            : null;
         issue.Status = status;
 
         if (oldStatus != status)
         {
-            activityWriter.Add(
+            var activity = activityWriter.Add(
                 organizationId,
                 issueId,
                 IssueActivityType.StatusChanged,
                 "status",
                 oldStatus.ToString(),
                 status.ToString());
+
+            if (issueSnapshot is not null)
+            {
+                var actor = await GetActorSnapshotAsync(organizationId, cancellationToken);
+                await eventPublisher.PublishAsync(
+                    new IssueStatusChangedEvent(
+                        organizationId,
+                        issueSnapshot.ProjectId,
+                        issueId,
+                        activity.Id,
+                        issueSnapshot.IssueKey,
+                        issueSnapshot.IssueTitle,
+                        actor.UserId,
+                        actor.DisplayName,
+                        issueSnapshot.AssigneeUserId,
+                        oldStatus.ToString(),
+                        status.ToString()),
+                    cancellationToken);
+            }
         }
 
         await dbContext.SaveChangesAsync(cancellationToken);
@@ -310,6 +382,60 @@ internal sealed class IssueService(
         CancellationToken cancellationToken) =>
         await issueComments.DeleteAsync(organizationId, issueId, commentId, cancellationToken);
 
+    public async Task<ServiceResult<object, IssueFailure>> WatchIssueAsync(
+        Guid organizationId,
+        Guid issueId,
+        CancellationToken cancellationToken)
+    {
+        if (!await IssueExistsAsync(organizationId, issueId, cancellationToken))
+        {
+            return Failure<object>(IssueFailure.NotFound);
+        }
+
+        var watcherMemberId = organizationContext.Membership.Id;
+        var exists = await dbContext.IssueWatches.AnyAsync(
+            watch =>
+                watch.OrganizationId == organizationId &&
+                watch.IssueId == issueId &&
+                watch.WatcherMemberId == watcherMemberId,
+            cancellationToken);
+        if (!exists)
+        {
+            dbContext.IssueWatches.Add(new IssueWatch
+            {
+                Id = Guid.NewGuid(),
+                OrganizationId = organizationId,
+                IssueId = issueId,
+                WatcherMemberId = watcherMemberId,
+                CreatedAt = timeProvider.GetUtcNow()
+            });
+
+            await dbContext.SaveChangesAsync(cancellationToken);
+        }
+
+        return Success(Empty);
+    }
+
+    public async Task<ServiceResult<object, IssueFailure>> UnwatchIssueAsync(
+        Guid organizationId,
+        Guid issueId,
+        CancellationToken cancellationToken)
+    {
+        if (!await IssueExistsAsync(organizationId, issueId, cancellationToken))
+        {
+            return Failure<object>(IssueFailure.NotFound);
+        }
+
+        await dbContext.IssueWatches
+            .Where(watch =>
+                watch.OrganizationId == organizationId &&
+                watch.IssueId == issueId &&
+                watch.WatcherMemberId == organizationContext.Membership.Id)
+            .ExecuteDeleteAsync(cancellationToken);
+
+        return Success(Empty);
+    }
+
     public async Task<ServiceResult<PagedResponse<IssueActivityResponse>, IssueFailure>> ListIssueActivityAsync(
         Guid organizationId,
         Guid issueId,
@@ -335,15 +461,25 @@ internal sealed class IssueService(
             : Success(response);
     }
 
-    private async Task<bool> IsOrganizationMemberAsync(
+    private async Task<bool> IssueExistsAsync(
         Guid organizationId,
-        Guid memberId,
+        Guid issueId,
         CancellationToken cancellationToken) =>
-        await dbContext.OrganizationMembers.AnyAsync(
-            member => member.OrganizationId == organizationId && member.Id == memberId,
-            cancellationToken);
+        await dbContext.Issues
+            .AsNoTracking()
+            .AnyAsync(issue => issue.OrganizationId == organizationId && issue.Id == issueId, cancellationToken);
 
-    private async Task<string?> GetMemberDisplayValueAsync(
+    private async Task<string> GetProjectKeyAsync(
+        Guid organizationId,
+        Guid projectId,
+        CancellationToken cancellationToken) =>
+        await dbContext.Projects
+            .AsNoTracking()
+            .Where(project => project.OrganizationId == organizationId && project.Id == projectId)
+            .Select(project => project.Key)
+            .FirstAsync(cancellationToken);
+
+    private async Task<MemberNotificationSnapshot?> GetMemberSnapshotAsync(
         Guid organizationId,
         Guid? memberId,
         CancellationToken cancellationToken)
@@ -356,9 +492,38 @@ internal sealed class IssueService(
         return await dbContext.OrganizationMembers
             .AsNoTracking()
             .Where(member => member.OrganizationId == organizationId && member.Id == memberId)
-            .Select(member => member.User.DisplayName)
+            .Select(member => new MemberNotificationSnapshot(
+                member.UserId,
+                member.User.DisplayName))
             .FirstOrDefaultAsync(cancellationToken);
     }
+
+    private async Task<MemberNotificationSnapshot> GetActorSnapshotAsync(
+        Guid organizationId,
+        CancellationToken cancellationToken)
+    {
+        var membership = organizationContext.Membership;
+        var snapshot = await GetMemberSnapshotAsync(organizationId, membership.Id, cancellationToken);
+
+        return snapshot ?? new MemberNotificationSnapshot(membership.UserId, "A teammate");
+    }
+
+    private async Task<IssueNotificationSnapshot?> GetIssueNotificationSnapshotAsync(
+        Guid organizationId,
+        Guid issueId,
+        CancellationToken cancellationToken) =>
+        await dbContext.Issues
+            .AsNoTracking()
+            .Where(issue => issue.OrganizationId == organizationId && issue.Id == issueId)
+            .Select(issue => new IssueNotificationSnapshot(
+                issue.ProjectId,
+                issue.Project.Key + "-" + issue.Number,
+                issue.Title,
+                issue.Assignee == null ? null : issue.Assignee.UserId))
+            .FirstOrDefaultAsync(cancellationToken);
+
+    private static string FormatIssueKey(string projectKey, int issueNumber) =>
+        $"{projectKey}-{issueNumber}";
 
     private static string? FormatDate(DateOnly? date) =>
         date?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
@@ -368,4 +533,14 @@ internal sealed class IssueService(
 
     private static ServiceResult<T, IssueFailure> Failure<T>(IssueFailure failure) =>
         ServiceResult<T, IssueFailure>.Failed(failure);
+
+    private sealed record MemberNotificationSnapshot(
+        Guid UserId,
+        string DisplayName);
+
+    private sealed record IssueNotificationSnapshot(
+        Guid ProjectId,
+        string IssueKey,
+        string IssueTitle,
+        Guid? AssigneeUserId);
 }

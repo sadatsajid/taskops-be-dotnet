@@ -36,6 +36,8 @@ public sealed class TaskOpsApiFactory : WebApplicationFactory<Program>, IAsyncLi
                 ["ConnectionStrings:TaskOpsDatabase"] = _postgres.GetConnectionString(),
                 ["Database:ApplyMigrationsOnStartup"] = "true",
                 ["Database:SeedDevelopmentData"] = "false",
+                ["BackgroundJobs:Enabled"] = "false",
+                ["BackgroundJobs:DashboardEnabled"] = "false",
                 ["Jwt:Issuer"] = "TaskOps.Tests",
                 ["Jwt:Audience"] = "TaskOps.Api.Tests",
                 ["Jwt:SigningKey"] = "integration-test-taskops-signing-key-change-before-production",
@@ -54,6 +56,8 @@ public sealed class TaskOpsApiFactory : WebApplicationFactory<Program>, IAsyncLi
 
         await dbContext.Database.ExecuteSqlRawAsync("""
             TRUNCATE TABLE
+                "Notifications",
+                "IssueWatches",
                 "IssueActivities",
                 "IssueComments",
                 "Issues",

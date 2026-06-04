@@ -265,6 +265,101 @@ namespace TaskOps.Infrastructure.Persistence.Migrations
                     b.ToTable("IssueComments");
                 });
 
+            modelBuilder.Entity("TaskOps.Domain.Modules.Issues.IssueWatch", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("IssueId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("WatcherMemberId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("WatcherMemberId");
+
+                    b.HasIndex("IssueId", "OrganizationId");
+
+                    b.HasIndex("WatcherMemberId", "OrganizationId");
+
+                    b.HasIndex("OrganizationId", "IssueId", "WatcherMemberId")
+                        .IsUnique();
+
+                    b.ToTable("IssueWatches");
+                });
+
+            modelBuilder.Entity("TaskOps.Domain.Modules.Notifications.Notification", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Body")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("EmailDispatchedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("IssueId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ProjectId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("ReadAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("RecipientUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("SourceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EmailDispatchedAt", "CreatedAt");
+
+                    b.HasIndex("IssueId", "OrganizationId");
+
+                    b.HasIndex("OrganizationId", "CreatedAt");
+
+                    b.HasIndex("ProjectId", "OrganizationId");
+
+                    b.HasIndex("RecipientUserId", "ReadAt", "CreatedAt");
+
+                    b.HasIndex("RecipientUserId", "Type", "SourceId")
+                        .IsUnique();
+
+                    b.ToTable("Notifications");
+                });
+
             modelBuilder.Entity("TaskOps.Domain.Modules.Organizations.Organization", b =>
                 {
                     b.Property<Guid>("Id")
@@ -472,6 +567,62 @@ namespace TaskOps.Infrastructure.Persistence.Migrations
                     b.Navigation("Issue");
                 });
 
+            modelBuilder.Entity("TaskOps.Domain.Modules.Issues.IssueWatch", b =>
+                {
+                    b.HasOne("TaskOps.Domain.Modules.Issues.Issue", "Issue")
+                        .WithMany("Watches")
+                        .HasForeignKey("IssueId", "OrganizationId")
+                        .HasPrincipalKey("Id", "OrganizationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("TaskOps.Domain.Modules.Organizations.OrganizationMember", "Watcher")
+                        .WithMany()
+                        .HasForeignKey("WatcherMemberId", "OrganizationId")
+                        .HasPrincipalKey("Id", "OrganizationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Issue");
+
+                    b.Navigation("Watcher");
+                });
+
+            modelBuilder.Entity("TaskOps.Domain.Modules.Notifications.Notification", b =>
+                {
+                    b.HasOne("TaskOps.Domain.Modules.Organizations.Organization", "Organization")
+                        .WithMany()
+                        .HasForeignKey("OrganizationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("TaskOps.Domain.Modules.Identity.User", "RecipientUser")
+                        .WithMany()
+                        .HasForeignKey("RecipientUserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("TaskOps.Domain.Modules.Issues.Issue", "Issue")
+                        .WithMany()
+                        .HasForeignKey("IssueId", "OrganizationId")
+                        .HasPrincipalKey("Id", "OrganizationId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
+                    b.HasOne("TaskOps.Domain.Modules.Projects.Project", "Project")
+                        .WithMany()
+                        .HasForeignKey("ProjectId", "OrganizationId")
+                        .HasPrincipalKey("Id", "OrganizationId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
+                    b.Navigation("Issue");
+
+                    b.Navigation("Organization");
+
+                    b.Navigation("Project");
+
+                    b.Navigation("RecipientUser");
+                });
+
             modelBuilder.Entity("TaskOps.Domain.Modules.Organizations.OrganizationMember", b =>
                 {
                     b.HasOne("TaskOps.Domain.Modules.Organizations.Organization", "Organization")
@@ -514,6 +665,8 @@ namespace TaskOps.Infrastructure.Persistence.Migrations
                     b.Navigation("Activities");
 
                     b.Navigation("Comments");
+
+                    b.Navigation("Watches");
                 });
 
             modelBuilder.Entity("TaskOps.Domain.Modules.Organizations.Organization", b =>
