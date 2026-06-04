@@ -18,6 +18,7 @@ public static class IssueEndpoints
 
         group.MapPost("", CreateIssueAsync)
             .WithName("CreateIssue")
+            .WithRequestValidation<CreateIssueRequest>()
             .RequireAuthorization(OrganizationPolicies.ProjectManagement);
 
         group.MapGet("/{issueId:guid}", GetIssueAsync)
@@ -26,6 +27,7 @@ public static class IssueEndpoints
 
         group.MapPut("/{issueId:guid}", UpdateIssueAsync)
             .WithName("UpdateIssue")
+            .WithRequestValidation<UpdateIssueRequest>()
             .RequireAuthorization(OrganizationPolicies.ProjectManagement);
 
         group.MapPut("/{issueId:guid}/assignment", AssignIssueAsync)
@@ -34,10 +36,12 @@ public static class IssueEndpoints
 
         group.MapPut("/{issueId:guid}/status", ChangeStatusAsync)
             .WithName("ChangeIssueStatus")
+            .WithRequestValidation<ChangeIssueStatusRequest>()
             .RequireAuthorization(OrganizationPolicies.Member);
 
         group.MapPut("/{issueId:guid}/priority", ChangePriorityAsync)
             .WithName("ChangeIssuePriority")
+            .WithRequestValidation<ChangeIssuePriorityRequest>()
             .RequireAuthorization(OrganizationPolicies.ProjectManagement);
 
         group.MapPut("/{issueId:guid}/due-date", SetDueDateAsync)
@@ -50,10 +54,12 @@ public static class IssueEndpoints
 
         group.MapPost("/{issueId:guid}/comments", CreateIssueCommentAsync)
             .WithName("CreateIssueComment")
+            .WithRequestValidation<CreateIssueCommentRequest>()
             .RequireAuthorization(OrganizationPolicies.Member);
 
         group.MapPut("/{issueId:guid}/comments/{commentId:guid}", UpdateIssueCommentAsync)
             .WithName("UpdateIssueComment")
+            .WithRequestValidation<UpdateIssueCommentRequest>()
             .RequireAuthorization(OrganizationPolicies.Member);
 
         group.MapDelete("/{issueId:guid}/comments/{commentId:guid}", DeleteIssueCommentAsync)
@@ -100,6 +106,11 @@ public static class IssueEndpoints
             Search = search,
             Sort = sort
         };
+        if (await httpContext.ValidateRequestAsync(query, cancellationToken) is { } validationProblem)
+        {
+            return validationProblem;
+        }
+
         var result = await issueService.ListIssuesAsync(organizationId, query, cancellationToken);
         return EndpointResults.OkOrFailure(result, IssueFailure.None, httpContext, ToFailureResult);
     }
@@ -267,7 +278,6 @@ public static class IssueEndpoints
     {
         return result.Failure switch
         {
-            IssueFailure.Validation => EndpointResults.ValidationProblem(result.Errors),
             IssueFailure.Forbidden => EndpointResults.ForbiddenProblem(
                 "The current user does not have permission to modify this issue resource."),
             IssueFailure.NotFound => EndpointResults.NotFound(),

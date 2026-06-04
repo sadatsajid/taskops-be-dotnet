@@ -18,6 +18,7 @@ public static class ProjectEndpoints
 
         group.MapPost("", CreateProjectAsync)
             .WithName("CreateProject")
+            .WithRequestValidation<CreateProjectRequest>()
             .RequireAuthorization(OrganizationPolicies.ProjectManagement);
 
         group.MapGet("/{projectId:guid}", GetProjectAsync)
@@ -26,6 +27,7 @@ public static class ProjectEndpoints
 
         group.MapPut("/{projectId:guid}", UpdateProjectAsync)
             .WithName("UpdateProject")
+            .WithRequestValidation<UpdateProjectRequest>()
             .RequireAuthorization(OrganizationPolicies.ProjectManagement);
 
         group.MapPost("/{projectId:guid}/archive", ArchiveProjectAsync)
@@ -102,7 +104,6 @@ public static class ProjectEndpoints
     {
         return result.Failure switch
         {
-            ProjectFailure.Validation => EndpointResults.ValidationProblem(result.Errors),
             ProjectFailure.NotFound => EndpointResults.NotFound(),
             ProjectFailure.DuplicateKey => EndpointResults.ConflictProblem(
                 "Duplicate project key.",

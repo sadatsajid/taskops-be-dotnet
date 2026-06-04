@@ -3,11 +3,9 @@ namespace TaskOps.Application.Modules.Issues;
 public enum IssueFailure
 {
     None = 0,
-    Validation = 1,
-    Unauthorized = 2,
-    Forbidden = 3,
-    NotFound = 4,
-    ProjectNotFound = 5,
-    AssigneeNotOrganizationMember = 6,
-    IssueNumberConflict = 7
+    Forbidden = 1,
+    NotFound = 2,
+    ProjectNotFound = 3,
+    AssigneeNotOrganizationMember = 4,
+    IssueNumberConflict = 5
 }

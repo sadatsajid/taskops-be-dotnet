@@ -73,6 +73,8 @@ public static class DependencyInjection
     private static IServiceCollection AddIssueFeature(this IServiceCollection services)
     {
         services.AddScoped<IIssueService, IssueService>();
+        services.AddScoped<IssueActivityWriter>();
+        services.AddScoped<IssueCommentService>();
         services.AddScoped<IValidator<IssueListQuery>, IssueListQueryValidator>();
         services.AddScoped<IValidator<CreateIssueRequest>, CreateIssueRequestValidator>();
         services.AddScoped<IValidator<UpdateIssueRequest>, UpdateIssueRequestValidator>();

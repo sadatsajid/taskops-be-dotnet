@@ -1,5 +1,4 @@
 using System.Globalization;
-using FluentValidation;
 using Microsoft.EntityFrameworkCore;
 using TaskOps.Application.Modules.Issues;
 using TaskOps.Application.Modules.Organizations.Access;
@@ -9,31 +8,17 @@ using TaskOps.Infrastructure.Persistence;
 
 namespace TaskOps.Infrastructure.Modules.Issues;
 
-public sealed class IssueService(
+internal sealed class IssueService(
     TaskOpsDbContext dbContext,
     IOrganizationContext organizationContext,
-    TimeProvider timeProvider,
-    IValidator<IssueListQuery> issueListQueryValidator,
-    IValidator<CreateIssueRequest> createIssueValidator,
-    IValidator<UpdateIssueRequest> updateIssueValidator,
-    IValidator<ChangeIssueStatusRequest> changeStatusValidator,
-    IValidator<ChangeIssuePriorityRequest> changePriorityValidator,
-    IValidator<CreateIssueCommentRequest> createCommentValidator,
-    IValidator<UpdateIssueCommentRequest> updateCommentValidator) : IIssueService
+    IssueCommentService issueComments,
+    IssueActivityWriter activityWriter) : IIssueService
 {
-    private static readonly object Empty = new();
-
     public async Task<ServiceResult<PagedResponse<IssueListItemResponse>, IssueFailure>> ListIssuesAsync(
         Guid organizationId,
         IssueListQuery query,
         CancellationToken cancellationToken)
     {
-        var validation = await issueListQueryValidator.ValidateAsync(query, cancellationToken);
-        if (!validation.IsValid)
-        {
-            return Validation<PagedResponse<IssueListItemResponse>>(validation.ToErrorDictionary());
-        }
-
         var response = await IssueQueries.ListAsync(dbContext, organizationId, query, cancellationToken);
         return Success(response);
     }
@@ -43,12 +28,6 @@ public sealed class IssueService(
         CreateIssueRequest request,
         CancellationToken cancellationToken)
     {
-        var validation = await createIssueValidator.ValidateAsync(request, cancellationToken);
-        if (!validation.IsValid)
-        {
-            return Validation<IssueResponse>(validation.ToErrorDictionary());
-        }
-
         _ = IssueValidation.TryParseNamedEnum<IssuePriority>(request.Priority, out var priority);
         Guid issueId;
         await using (var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken))
@@ -89,10 +68,10 @@ public sealed class IssueService(
 
             issueId = issue.Id;
             dbContext.Issues.Add(issue);
-            dbContext.IssueActivities.Add(NewActivity(
+            activityWriter.Add(
                 organizationId,
                 issueId,
-                IssueActivityType.IssueCreated));
+                IssueActivityType.IssueCreated);
 
             try
             {
@@ -120,12 +99,6 @@ public sealed class IssueService(
         UpdateIssueRequest request,
         CancellationToken cancellationToken)
     {
-        var validation = await updateIssueValidator.ValidateAsync(request, cancellationToken);
-        if (!validation.IsValid)
-        {
-            return Validation<IssueResponse>(validation.ToErrorDictionary());
-        }
-
         var issue = await dbContext.Issues.FirstOrDefaultAsync(
             issue => issue.OrganizationId == organizationId && issue.Id == issueId,
             cancellationToken);
@@ -143,11 +116,11 @@ public sealed class IssueService(
 
         if (changed)
         {
-            dbContext.IssueActivities.Add(NewActivity(
+            activityWriter.Add(
                 organizationId,
                 issueId,
                 IssueActivityType.DetailsUpdated,
-                "details"));
+                "details");
         }
 
         await dbContext.SaveChangesAsync(cancellationToken);
@@ -186,13 +159,13 @@ public sealed class IssueService(
 
         if (changed)
         {
-            dbContext.IssueActivities.Add(NewActivity(
+            activityWriter.Add(
                 organizationId,
                 issueId,
                 IssueActivityType.AssigneeChanged,
                 "assignee",
                 oldAssignee,
-                newAssignee));
+                newAssignee);
         }
 
         await dbContext.SaveChangesAsync(cancellationToken);
@@ -206,12 +179,6 @@ public sealed class IssueService(
         ChangeIssueStatusRequest request,
         CancellationToken cancellationToken)
     {
-        var validation = await changeStatusValidator.ValidateAsync(request, cancellationToken);
-        if (!validation.IsValid)
-        {
-            return Validation<IssueResponse>(validation.ToErrorDictionary());
-        }
-
         _ = IssueValidation.TryParseNamedEnum<IssueStatus>(request.Status, out var status);
         var issue = await dbContext.Issues.FirstOrDefaultAsync(
             issue => issue.OrganizationId == organizationId && issue.Id == issueId,
@@ -233,13 +200,13 @@ public sealed class IssueService(
 
         if (oldStatus != status)
         {
-            dbContext.IssueActivities.Add(NewActivity(
+            activityWriter.Add(
                 organizationId,
                 issueId,
                 IssueActivityType.StatusChanged,
                 "status",
                 oldStatus.ToString(),
-                status.ToString()));
+                status.ToString());
         }
 
         await dbContext.SaveChangesAsync(cancellationToken);
@@ -253,12 +220,6 @@ public sealed class IssueService(
         ChangeIssuePriorityRequest request,
         CancellationToken cancellationToken)
     {
-        var validation = await changePriorityValidator.ValidateAsync(request, cancellationToken);
-        if (!validation.IsValid)
-        {
-            return Validation<IssueResponse>(validation.ToErrorDictionary());
-        }
-
         _ = IssueValidation.TryParseNamedEnum<IssuePriority>(request.Priority, out var priority);
         var issue = await dbContext.Issues.FirstOrDefaultAsync(
             issue => issue.OrganizationId == organizationId && issue.Id == issueId,
@@ -273,13 +234,13 @@ public sealed class IssueService(
 
         if (oldPriority != priority)
         {
-            dbContext.IssueActivities.Add(NewActivity(
+            activityWriter.Add(
                 organizationId,
                 issueId,
                 IssueActivityType.PriorityChanged,
                 "priority",
                 oldPriority.ToString(),
-                priority.ToString()));
+                priority.ToString());
         }
 
         await dbContext.SaveChangesAsync(cancellationToken);
@@ -306,13 +267,13 @@ public sealed class IssueService(
 
         if (oldDueDate != request.DueDate)
         {
-            dbContext.IssueActivities.Add(NewActivity(
+            activityWriter.Add(
                 organizationId,
                 issueId,
                 IssueActivityType.DueDateChanged,
                 "dueDate",
                 FormatDate(oldDueDate),
-                FormatDate(request.DueDate)));
+                FormatDate(request.DueDate));
         }
 
         await dbContext.SaveChangesAsync(cancellationToken);
@@ -324,140 +285,30 @@ public sealed class IssueService(
         Guid organizationId,
         Guid issueId,
         PageRequest page,
-        CancellationToken cancellationToken)
-    {
-        var response = await IssueQueries.ListCommentsAsync(dbContext, organizationId, issueId, page, cancellationToken);
-
-        return response is null
-            ? Failure<PagedResponse<IssueCommentResponse>>(IssueFailure.NotFound)
-            : Success(response);
-    }
+        CancellationToken cancellationToken) =>
+        await issueComments.ListAsync(organizationId, issueId, page, cancellationToken);
 
     public async Task<ServiceResult<IssueCommentResponse, IssueFailure>> CreateIssueCommentAsync(
         Guid organizationId,
         Guid issueId,
         CreateIssueCommentRequest request,
-        CancellationToken cancellationToken)
-    {
-        var validation = await createCommentValidator.ValidateAsync(request, cancellationToken);
-        if (!validation.IsValid)
-        {
-            return Validation<IssueCommentResponse>(validation.ToErrorDictionary());
-        }
-
-        var issueExists = await dbContext.Issues
-            .AsNoTracking()
-            .AnyAsync(issue => issue.OrganizationId == organizationId && issue.Id == issueId, cancellationToken);
-        if (!issueExists)
-        {
-            return Failure<IssueCommentResponse>(IssueFailure.NotFound);
-        }
-
-        var comment = new IssueComment
-        {
-            Id = Guid.NewGuid(),
-            OrganizationId = organizationId,
-            IssueId = issueId,
-            AuthorMemberId = organizationContext.Membership.Id,
-            Body = request.Body!.Trim()
-        };
-
-        dbContext.IssueComments.Add(comment);
-        dbContext.IssueActivities.Add(NewActivity(
-            organizationId,
-            issueId,
-            IssueActivityType.CommentAdded,
-            "comment",
-            commentId: comment.Id));
-
-        await dbContext.SaveChangesAsync(cancellationToken);
-
-        return await LoadCommentResponseAsync(organizationId, issueId, comment.Id, cancellationToken);
-    }
+        CancellationToken cancellationToken) =>
+        await issueComments.CreateAsync(organizationId, issueId, request, cancellationToken);
 
     public async Task<ServiceResult<IssueCommentResponse, IssueFailure>> UpdateIssueCommentAsync(
         Guid organizationId,
         Guid issueId,
         Guid commentId,
         UpdateIssueCommentRequest request,
-        CancellationToken cancellationToken)
-    {
-        var validation = await updateCommentValidator.ValidateAsync(request, cancellationToken);
-        if (!validation.IsValid)
-        {
-            return Validation<IssueCommentResponse>(validation.ToErrorDictionary());
-        }
-
-        var comment = await dbContext.IssueComments.FirstOrDefaultAsync(
-            comment =>
-                comment.OrganizationId == organizationId &&
-                comment.IssueId == issueId &&
-                comment.Id == commentId &&
-                comment.DeletedAt == null,
-            cancellationToken);
-        if (comment is null)
-        {
-            return Failure<IssueCommentResponse>(IssueFailure.NotFound);
-        }
-
-        if (!CanModifyComment(comment.AuthorMemberId))
-        {
-            return Failure<IssueCommentResponse>(IssueFailure.Forbidden);
-        }
-
-        var body = request.Body!.Trim();
-        if (comment.Body != body)
-        {
-            comment.Body = body;
-            dbContext.IssueActivities.Add(NewActivity(
-                organizationId,
-                issueId,
-                IssueActivityType.CommentEdited,
-                "comment",
-                commentId: commentId));
-        }
-
-        await dbContext.SaveChangesAsync(cancellationToken);
-
-        return await LoadCommentResponseAsync(organizationId, issueId, commentId, cancellationToken);
-    }
+        CancellationToken cancellationToken) =>
+        await issueComments.UpdateAsync(organizationId, issueId, commentId, request, cancellationToken);
 
     public async Task<ServiceResult<object, IssueFailure>> DeleteIssueCommentAsync(
         Guid organizationId,
         Guid issueId,
         Guid commentId,
-        CancellationToken cancellationToken)
-    {
-        var comment = await dbContext.IssueComments.FirstOrDefaultAsync(
-            comment =>
-                comment.OrganizationId == organizationId &&
-                comment.IssueId == issueId &&
-                comment.Id == commentId &&
-                comment.DeletedAt == null,
-            cancellationToken);
-        if (comment is null)
-        {
-            return Failure<object>(IssueFailure.NotFound);
-        }
-
-        if (!CanModifyComment(comment.AuthorMemberId))
-        {
-            return Failure<object>(IssueFailure.Forbidden);
-        }
-
-        comment.DeletedAt = timeProvider.GetUtcNow();
-        comment.DeletedByMemberId = organizationContext.Membership.Id;
-        dbContext.IssueActivities.Add(NewActivity(
-            organizationId,
-            issueId,
-            IssueActivityType.CommentDeleted,
-            "comment",
-            commentId: commentId));
-
-        await dbContext.SaveChangesAsync(cancellationToken);
-
-        return Success(Empty);
-    }
+        CancellationToken cancellationToken) =>
+        await issueComments.DeleteAsync(organizationId, issueId, commentId, cancellationToken);
 
     public async Task<ServiceResult<PagedResponse<IssueActivityResponse>, IssueFailure>> ListIssueActivityAsync(
         Guid organizationId,
@@ -481,19 +332,6 @@ public sealed class IssueService(
 
         return response is null
             ? Failure<IssueResponse>(IssueFailure.NotFound)
-            : Success(response);
-    }
-
-    private async Task<ServiceResult<IssueCommentResponse, IssueFailure>> LoadCommentResponseAsync(
-        Guid organizationId,
-        Guid issueId,
-        Guid commentId,
-        CancellationToken cancellationToken)
-    {
-        var response = await IssueQueries.GetCommentAsync(dbContext, organizationId, issueId, commentId, cancellationToken);
-
-        return response is null
-            ? Failure<IssueCommentResponse>(IssueFailure.NotFound)
             : Success(response);
     }
 
@@ -522,42 +360,11 @@ public sealed class IssueService(
             .FirstOrDefaultAsync(cancellationToken);
     }
 
-    private bool CanModifyComment(Guid authorMemberId)
-    {
-        var membership = organizationContext.Membership;
-        return membership.Id == authorMemberId || IssueAccessPolicy.CanManageIssues(membership.Role);
-    }
-
-    private IssueActivity NewActivity(
-        Guid organizationId,
-        Guid issueId,
-        IssueActivityType type,
-        string? field = null,
-        string? oldValue = null,
-        string? newValue = null,
-        Guid? commentId = null) =>
-        new()
-        {
-            Id = Guid.NewGuid(),
-            OrganizationId = organizationId,
-            IssueId = issueId,
-            ActorMemberId = organizationContext.Membership.Id,
-            Type = type,
-            Field = field,
-            OldValue = oldValue,
-            NewValue = newValue,
-            CommentId = commentId,
-            CreatedAt = timeProvider.GetUtcNow()
-        };
-
     private static string? FormatDate(DateOnly? date) =>
         date?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
     private static ServiceResult<T, IssueFailure> Success<T>(T value) =>
         ServiceResult<T, IssueFailure>.Success(value, IssueFailure.None);
-
-    private static ServiceResult<T, IssueFailure> Validation<T>(IReadOnlyDictionary<string, string[]> errors) =>
-        ServiceResult<T, IssueFailure>.Validation(IssueFailure.Validation, errors);
 
     private static ServiceResult<T, IssueFailure> Failure<T>(IssueFailure failure) =>
         ServiceResult<T, IssueFailure>.Failed(failure);

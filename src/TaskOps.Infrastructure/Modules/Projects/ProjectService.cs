@@ -1,4 +1,3 @@
-using FluentValidation;
 using Microsoft.EntityFrameworkCore;
 using TaskOps.Application.Modules.Projects;
 using TaskOps.Application.SharedKernel.Api;
@@ -9,9 +8,7 @@ namespace TaskOps.Infrastructure.Modules.Projects;
 
 public sealed class ProjectService(
     TaskOpsDbContext dbContext,
-    TimeProvider timeProvider,
-    IValidator<CreateProjectRequest> createProjectValidator,
-    IValidator<UpdateProjectRequest> updateProjectValidator) : IProjectService
+    TimeProvider timeProvider) : IProjectService
 {
     private static readonly object Empty = new();
 
@@ -52,21 +49,7 @@ public sealed class ProjectService(
         CreateProjectRequest request,
         CancellationToken cancellationToken)
     {
-        var validation = await createProjectValidator.ValidateAsync(request, cancellationToken);
-        if (!validation.IsValid)
-        {
-            return Validation<ProjectResponse>(validation.ToErrorDictionary());
-        }
-
         var normalizedKey = ProjectValidation.NormalizeKey(request.Key);
-        var keyTaken = await dbContext.Projects.AnyAsync(
-            project => project.OrganizationId == organizationId && project.Key == normalizedKey,
-            cancellationToken);
-        if (keyTaken)
-        {
-            return Failure<ProjectResponse>(ProjectFailure.DuplicateKey);
-        }
-
         var project = new Project
         {
             Id = Guid.NewGuid(),
@@ -121,12 +104,6 @@ public sealed class ProjectService(
         UpdateProjectRequest request,
         CancellationToken cancellationToken)
     {
-        var validation = await updateProjectValidator.ValidateAsync(request, cancellationToken);
-        if (!validation.IsValid)
-        {
-            return Validation<ProjectResponse>(validation.ToErrorDictionary());
-        }
-
         var project = await dbContext.Projects.FirstOrDefaultAsync(
             project => project.OrganizationId == organizationId && project.Id == projectId,
             cancellationToken);
@@ -136,17 +113,6 @@ public sealed class ProjectService(
         }
 
         var normalizedKey = ProjectValidation.NormalizeKey(request.Key);
-        var keyTaken = await dbContext.Projects.AnyAsync(
-            project =>
-                project.OrganizationId == organizationId &&
-                project.Id != projectId &&
-                project.Key == normalizedKey,
-            cancellationToken);
-        if (keyTaken)
-        {
-            return Failure<ProjectResponse>(ProjectFailure.DuplicateKey);
-        }
-
         project.Name = request.Name.Trim();
         project.Key = normalizedKey;
         project.Description = ProjectValidation.NormalizeDescription(request.Description);
@@ -194,9 +160,6 @@ public sealed class ProjectService(
 
     private static ServiceResult<T, ProjectFailure> Success<T>(T value) =>
         ServiceResult<T, ProjectFailure>.Success(value, ProjectFailure.None);
-
-    private static ServiceResult<T, ProjectFailure> Validation<T>(IReadOnlyDictionary<string, string[]> errors) =>
-        ServiceResult<T, ProjectFailure>.Validation(ProjectFailure.Validation, errors);
 
     private static ServiceResult<T, ProjectFailure> Failure<T>(ProjectFailure failure) =>
         ServiceResult<T, ProjectFailure>.Failed(failure);
