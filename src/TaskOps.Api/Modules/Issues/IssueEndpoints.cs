@@ -66,6 +66,14 @@ public static class IssueEndpoints
             .WithName("DeleteIssueComment")
             .RequireAuthorization(OrganizationPolicies.Member);
 
+        group.MapPut("/{issueId:guid}/watch", WatchIssueAsync)
+            .WithName("WatchIssue")
+            .RequireAuthorization(OrganizationPolicies.Member);
+
+        group.MapDelete("/{issueId:guid}/watch", UnwatchIssueAsync)
+            .WithName("UnwatchIssue")
+            .RequireAuthorization(OrganizationPolicies.Member);
+
         group.MapGet("/{issueId:guid}/activity", ListIssueActivityAsync)
             .WithName("ListIssueActivity")
             .RequireAuthorization(OrganizationPolicies.Member);
@@ -259,6 +267,26 @@ public static class IssueEndpoints
         CancellationToken cancellationToken)
     {
         var result = await issueService.DeleteIssueCommentAsync(organizationId, issueId, commentId, cancellationToken);
+        return EndpointResults.NoContentOrFailure(result, IssueFailure.None, ToFailureResult);
+    }
+
+    private static async Task<IResult> WatchIssueAsync(
+        Guid organizationId,
+        Guid issueId,
+        IIssueService issueService,
+        CancellationToken cancellationToken)
+    {
+        var result = await issueService.WatchIssueAsync(organizationId, issueId, cancellationToken);
+        return EndpointResults.NoContentOrFailure(result, IssueFailure.None, ToFailureResult);
+    }
+
+    private static async Task<IResult> UnwatchIssueAsync(
+        Guid organizationId,
+        Guid issueId,
+        IIssueService issueService,
+        CancellationToken cancellationToken)
+    {
+        var result = await issueService.UnwatchIssueAsync(organizationId, issueId, cancellationToken);
         return EndpointResults.NoContentOrFailure(result, IssueFailure.None, ToFailureResult);
     }
 

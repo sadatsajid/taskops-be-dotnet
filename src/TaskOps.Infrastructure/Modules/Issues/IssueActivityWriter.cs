@@ -9,7 +9,7 @@ internal sealed class IssueActivityWriter(
     IOrganizationContext organizationContext,
     TimeProvider timeProvider)
 {
-    public void Add(
+    public IssueActivity Add(
         Guid organizationId,
         Guid issueId,
         IssueActivityType type,
@@ -18,7 +18,7 @@ internal sealed class IssueActivityWriter(
         string? newValue = null,
         Guid? commentId = null)
     {
-        dbContext.IssueActivities.Add(new IssueActivity
+        var activity = new IssueActivity
         {
             Id = Guid.NewGuid(),
             OrganizationId = organizationId,
@@ -30,6 +30,10 @@ internal sealed class IssueActivityWriter(
             NewValue = newValue,
             CommentId = commentId,
             CreatedAt = timeProvider.GetUtcNow()
-        });
+        };
+
+        dbContext.IssueActivities.Add(activity);
+
+        return activity;
     }
 }

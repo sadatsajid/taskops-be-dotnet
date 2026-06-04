@@ -1,5 +1,6 @@
 using TaskOps.Api.Modules.Identity;
 using TaskOps.Api.Modules.Issues;
+using TaskOps.Api.Modules.Notifications;
 using TaskOps.Api.Modules.Organizations;
 using TaskOps.Api.Modules.Projects;
 using TaskOps.Api.Modules.System;
@@ -15,6 +16,7 @@ public static class ModuleEndpoints
         endpoints.MapOrganizationEndpoints();
         endpoints.MapProjectEndpoints();
         endpoints.MapIssueEndpoints();
+        endpoints.MapNotificationEndpoints();
 
         return endpoints;
     }

@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using TaskOps.Domain.Modules.Identity;
 using TaskOps.Domain.Modules.Issues;
+using TaskOps.Domain.Modules.Notifications;
 using TaskOps.Domain.Modules.Organizations;
 using TaskOps.Domain.Modules.Projects;
 using TaskOps.Domain.SharedKernel;
@@ -26,6 +27,10 @@ public sealed class TaskOpsDbContext(
     public DbSet<IssueComment> IssueComments => Set<IssueComment>();
 
     public DbSet<IssueActivity> IssueActivities => Set<IssueActivity>();
+
+    public DbSet<IssueWatch> IssueWatches => Set<IssueWatch>();
+
+    public DbSet<Notification> Notifications => Set<Notification>();
 
     public override int SaveChanges()
     {

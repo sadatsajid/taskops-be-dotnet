@@ -35,4 +35,6 @@ public sealed class Issue : AuditableEntity
     public ICollection<IssueComment> Comments { get; set; } = [];
 
     public ICollection<IssueActivity> Activities { get; set; } = [];
+
+    public ICollection<IssueWatch> Watches { get; set; } = [];
 }

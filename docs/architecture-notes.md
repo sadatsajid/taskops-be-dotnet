@@ -20,7 +20,11 @@ src/
         Access/        # Deliberate organization access contracts
       Projects/
       Issues/
-    SharedKernel/      # ServiceResult, pagination, current user abstraction
+      Notifications/
+      System/          # Background job contracts
+    SharedKernel/
+      Events/          # Small in-process application event seam
+                         # ServiceResult, pagination, current user abstraction
 
   TaskOps.Domain/
     Modules/           # Durable business entities, enums, and module rules
@@ -28,10 +32,12 @@ src/
       Organizations/
       Projects/
       Issues/
+      Notifications/
     SharedKernel/      # Stable base mechanics such as AuditableEntity
 
   TaskOps.Infrastructure/
     Modules/           # EF-backed module service implementations
+      System/          # Background job implementations
     Persistence/       # DbContext, configurations, migrations, database startup
     Security/          # JWT signing options and key provider
 ```
@@ -46,6 +52,42 @@ src/
 - Organization access must be scoped through membership checks, not global roles.
 - Cross-module access should be deliberate. Organization access contracts are exposed by the Organizations module; they are not generic shared helpers.
 - Keep startup code in `Program.cs` small; compose endpoint mapping through `MapTaskOpsEndpoints()`.
+
+## Notifications
+
+Notifications are a first-class module, not endpoint glue.
+
+Important issue events publish small in-process application events from the service layer:
+
+- issue assigned
+- issue status changed
+- issue comment added
+
+The Notifications infrastructure handles those events and creates notification records. Endpoints do not manually create notifications. This keeps issue workflows focused on issue behavior while letting the Notifications module own notification rules.
+
+The event seam in `TaskOps.Application.SharedKernel.Events` is intentionally small: `IApplicationEvent`, `IApplicationEventHandler<TEvent>`, and `IApplicationEventPublisher`. It is not a message bus, not MediatR, and not an outbox. It exists only to decouple local module reactions inside the same process and transaction boundary.
+
+Notification email is not sent when a notification is created. Creation only persists the notification. Dispatch is handled by a background job and marked with `EmailDispatchedAt`, making retries observable and preventing routine duplicate dispatch.
+
+Issue watching is explicit via `IssueWatch`. This supports watched-issue comment notifications without hiding subscription behavior inside comments or activity logs.
+
+## Background Jobs
+
+Background work is hosted inside the API process with Hangfire and PostgreSQL storage.
+
+Hangfire is configured in `TaskOps.Api/Infrastructure/BackgroundJobs`. That folder is generic hosting infrastructure: it turns jobs on or off, configures PostgreSQL storage, starts the Hangfire server, protects the dashboard, and registers recurring schedules. It does not contain business job logic.
+
+Business jobs live behind application contracts in `TaskOps.Application.Modules.System` and concrete EF-backed implementations in `TaskOps.Infrastructure.Modules.System`:
+
+- `RefreshTokenCleanupJob` deletes expired refresh tokens with set-based EF Core deletes.
+- `NotificationDispatchJob` sends pending notification emails through the mock sender and sets `EmailDispatchedAt`.
+- `DueDateReminderJob` creates one reminder notification for assigned issues due tomorrow.
+
+Background jobs must not depend on HTTP request state. Hangfire creates its own dependency injection scope for each job execution, so job classes use normal scoped services such as `TaskOpsDbContext`.
+
+The Hangfire dashboard is development-only and local-request-only. TaskOps has organization-scoped roles, not global system administrators, so exposing a production dashboard through organization roles would be the wrong authorization model.
+
+Background jobs are disabled by default and enabled in Development. Tests disable Hangfire scheduling and invoke job services directly so test outcomes are deterministic.
 
 ## Validation And API Contracts
 

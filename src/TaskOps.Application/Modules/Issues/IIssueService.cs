@@ -74,6 +74,16 @@ public interface IIssueService
         Guid commentId,
         CancellationToken cancellationToken);
 
+    Task<ServiceResult<object, IssueFailure>> WatchIssueAsync(
+        Guid organizationId,
+        Guid issueId,
+        CancellationToken cancellationToken);
+
+    Task<ServiceResult<object, IssueFailure>> UnwatchIssueAsync(
+        Guid organizationId,
+        Guid issueId,
+        CancellationToken cancellationToken);
+
     Task<ServiceResult<PagedResponse<IssueActivityResponse>, IssueFailure>> ListIssueActivityAsync(
         Guid organizationId,
         Guid issueId,
